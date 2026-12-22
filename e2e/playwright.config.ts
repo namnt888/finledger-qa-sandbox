@@ -49,10 +49,18 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: 'npm --prefix ../apps/web run dev -- --host 127.0.0.1 --port 4173',
-    url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: 'npm --prefix ../apps/api start',
+      url: 'http://127.0.0.1:4000/health',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+    {
+      command: 'npm --prefix ../apps/web run dev -- --host 127.0.0.1 --port 4173',
+      url: BASE_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+  ],
 });

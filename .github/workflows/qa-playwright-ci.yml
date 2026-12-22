@@ -1,17 +1,20 @@
-name: QA Playwright BDD CI & Discord Report
+name: QA Playwright UI + API CI & Discord Report
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
-      - "apps/web/**"
+      - "apps/**"
       - "e2e/**"
+      - "specs/**"
       - ".github/workflows/qa-playwright-ci.yml"
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
-      - "apps/web/**"
+      - "apps/**"
       - "e2e/**"
+      - "specs/**"
+      - ".github/workflows/qa-playwright-ci.yml"
   workflow_dispatch:
 
 permissions:
@@ -19,9 +22,9 @@ permissions:
 
 jobs:
   playwright-e2e:
-    name: Build Web & Run Playwright BDD (Desktop + Mobile)
+    name: AC Coverage Gate, Build & Playwright (UI BDD + API)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -32,6 +35,10 @@ jobs:
         with:
           node-version: 20
 
+      - name: Install apps/api dependencies
+        working-directory: apps/api
+        run: npm ci || npm install --no-audit --no-fund
+
       - name: Install & Build apps/web
         working-directory: apps/web
         run: |
@@ -41,24 +48,42 @@ jobs:
       - name: Install Playwright & Chromium
         working-directory: e2e
         run: |
-          npm install --no-audit --no-fund
+          npm ci || npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
 
-      - name: Run Playwright BDD Suite (JSON + HTML Report)
+      - name: Run Jira AC Coverage Gate (100% Required)
+        id: ac_gate
+        continue-on-error: true
+        run: |
+          set +e
+          python3 e2e/scripts/ac_coverage.py --fail-under 100 --write-md e2e/RTM-REPORT.md
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          if [ -f e2e/RTM-REPORT.md ]; then
+            cat e2e/RTM-REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $EXIT_CODE
+
+      - name: Run Full Playwright Suite (UI BDD + API Contract)
         id: pw
         working-directory: e2e
         continue-on-error: true
         run: |
+          set +e
           PLAYWRIGHT_JSON_OUTPUT_NAME=results.json npx playwright test --reporter=list,html,json
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
 
-      - name: Parse Test Summary & Jira Ticket Key
+      - name: Parse Test Summary, AC Coverage & Jira Ticket Key
         id: summary
         if: always()
         shell: python3 {0}
         env:
           HEAD_REF: ${{ github.head_ref || github.ref_name }}
           PR_TITLE: ${{ github.event.pull_request.title || github.event.head_commit.message }}
+          AC_EXIT_CODE: ${{ steps.ac_gate.outputs.exit_code }}
+          PW_EXIT_CODE: ${{ steps.pw.outputs.exit_code }}
         run: |
           import json, os, re
           from pathlib import Path
@@ -72,19 +97,34 @@ jobs:
               failed = int(stats.get("unexpected", 0)) + int(stats.get("flaky", 0))
               skipped = int(stats.get("skipped", 0))
 
+          ac_coverage = "N/A"
+          rtm_file = Path("e2e/RTM-REPORT.md")
+          if rtm_file.exists():
+              rtm_text = rtm_file.read_text(encoding="utf-8")
+              m_cov = re.search(r"Overall AC Coverage:\*\*\s*`([^`]+)`", rtm_text)
+              if m_cov:
+                  ac_coverage = m_cov.group(1)
+
+          ac_ok = os.environ.get("AC_EXIT_CODE", "1") == "0"
+          pw_ok = os.environ.get("PW_EXIT_CODE", "1") == "0"
+
           text_src = f"{os.environ.get('HEAD_REF', '')} {os.environ.get('PR_TITLE', '')}"
-          m = re.search(r"\b([A-Z]{2,10}-\d+)\b", text_src)
-          jira_key = m.group(1) if m else "N/A"
-          status = "PASS" if (failed == 0 and passed > 0) else "FAIL"
+          m_jira = re.search(r"\b([A-Z]{2,10}-\d+)\b", text_src)
+          jira_key = m_jira.group(1) if m_jira else "N/A"
+
+          status = "PASS" if (ac_ok and pw_ok and failed == 0 and passed > 0) else "FAIL"
+          ac_badge = f"✅ {ac_coverage}" if ac_ok else f"❌ {ac_coverage}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               f.write(f"passed={passed}\n")
               f.write(f"failed={failed}\n")
               f.write(f"skipped={skipped}\n")
+              f.write(f"ac_coverage={ac_coverage}\n")
+              f.write(f"ac_badge={ac_badge}\n")
               f.write(f"jira_key={jira_key}\n")
               f.write(f"status={status}\n")
 
-      - name: Upload Playwright HTML Report Artifact
+      - name: Upload Playwright HTML Report & RTM Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +132,7 @@ jobs:
           path: |
             e2e/playwright-report/
             e2e/test-results/
+            e2e/RTM-REPORT.md
           retention-days: 14
 
       - name: Send QA Result to Discord Webhook (if configured)
@@ -102,6 +143,7 @@ jobs:
           PASSED: ${{ steps.summary.outputs.passed }}
           FAILED: ${{ steps.summary.outputs.failed }}
           SKIPPED: ${{ steps.summary.outputs.skipped }}
+          AC_BADGE: ${{ steps.summary.outputs.ac_badge }}
           JIRA_KEY: ${{ steps.summary.outputs.jira_key }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_URL: ${{ github.event.pull_request.html_url || format('{0}/{1}/commit/{2}', github.server_url, github.repository, github.sha) }}
@@ -116,25 +158,42 @@ jobs:
           payload = {
               "username": "FinLedger QA Bot",
               "embeds": [{
-                  "title": f"{emoji} Playwright BDD CI — {status}",
+                  "title": f"{emoji} FinLedger QA CI (UI + API) — {status}",
                   "color": color,
                   "fields": [
-                      {"name": "Results", "value": f"Passed: **{os.environ['PASSED']}** | Failed: **{os.environ['FAILED']}** | Skipped: **{os.environ['SKIPPED']}**", "inline": False},
+                      {
+                          "name": "Playwright Results",
+                          "value": f"Passed: **{os.environ['PASSED']}** | Failed: **{os.environ['FAILED']}** | Skipped: **{os.environ['SKIPPED']}**",
+                          "inline": False,
+                      },
+                      {
+                          "name": "Jira AC Coverage Gate",
+                          "value": f"**{os.environ['AC_BADGE']}** (threshold: 100%)",
+                          "inline": False,
+                      },
                       {"name": "Branch", "value": f"`{os.environ['BRANCH']}`", "inline": True},
                       {"name": "Jira Ticket", "value": f"`{os.environ['JIRA_KEY']}`", "inline": True},
-                      {"name": "Links", "value": f"[PR / Commit]({os.environ['PR_URL']}) · [CI Run & HTML Report]({os.environ['RUN_URL']})", "inline": False},
+                      {
+                          "name": "Links",
+                          "value": f"[PR / Commit]({os.environ['PR_URL']}) · [CI Run & HTML Report]({os.environ['RUN_URL']})",
+                          "inline": False,
+                      },
                   ],
               }],
           }
           req = urllib.request.Request(
               os.environ["DISCORD_QA_WEBHOOK_URL"],
               data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json", "User-Agent": "finledger-qa-ci/1.0"},
+              headers={"Content-Type": "application/json", "User-Agent": "finledger-qa-ci/2.0"},
           )
           with urllib.request.urlopen(req, timeout=15) as resp:
               print("Discord notification status:", resp.status)
           PY
 
-      - name: Enforce Test Result
-        if: steps.pw.outcome == 'failure' || steps.summary.outputs.status != 'PASS'
-        run: exit 1
+      - name: Enforce Quality Gates (AC Coverage + Playwright)
+        if: steps.ac_gate.outcome == 'failure' || steps.pw.outcome == 'failure' || steps.summary.outputs.status != 'PASS'
+        run: |
+          echo "Quality gate failed:"
+          echo "  - AC Coverage Gate: ${{ steps.ac_gate.outcome }} (${{ steps.summary.outputs.ac_coverage }})"
+          echo "  - Playwright Suite: ${{ steps.pw.outcome }} (passed=${{ steps.summary.outputs.passed }}, failed=${{ steps.summary.outputs.failed }})"
+          exit 1

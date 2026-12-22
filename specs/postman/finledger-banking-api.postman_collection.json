@@ -1,0 +1,604 @@
+{
+  "info": {
+    "_postman_id": "f4c9a1e2-7b3d-4c8a-9e5f-16a2b3c4d5e6",
+    "name": "FinLedger Banking API (FINQA-2)",
+    "description": "Ready-to-import Postman Collection v2.1 for FinLedger QA Sandbox Banking API (Express + sql.js WASM SQLite). Includes automated pm.test() assertions for Health, Auth (200/400/401/423), Accounts, 2-Leg Atomic Transfers (201/400/422/409/503), and Prometheus Metrics.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:4000",
+      "type": "string"
+    },
+    {
+      "key": "validUsername",
+      "value": "qa_banking",
+      "type": "string"
+    },
+    {
+      "key": "validPassword",
+      "value": "FinLedger@2026",
+      "type": "string"
+    },
+    {
+      "key": "lockedUsername",
+      "value": "locked_user",
+      "type": "string"
+    },
+    {
+      "key": "authToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Health payload matches FinLedger API contract', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.status).to.eql('ok');",
+              "  pm.expect(json.service).to.eql('finledger-api');",
+              "  pm.expect(json.db).to.eql('sqlite-wasm');",
+              "  pm.expect(json.counts).to.be.an('object');",
+              "  pm.expect(json.counts.accounts).to.be.at.least(3);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Valid (200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Returns bearer token and active qa_banking user', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.token).to.be.a('string').and.match(/^fl_tok_/);",
+              "  pm.expect(json.user.username).to.eql('qa_banking');",
+              "  pm.expect(json.user.status).to.eql('active');",
+              "  pm.collectionVariables.set('authToken', json.token);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{validUsername}}\",\n  \"password\": \"{{validPassword}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Empty Credentials (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 400', function () {",
+              "  pm.response.to.have.status(400);",
+              "});",
+              "",
+              "pm.test('Returns EMPTY_CREDENTIALS error code', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('EMPTY_CREDENTIALS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"\",\n  \"password\": \"\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Invalid Password (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 401', function () {",
+              "  pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test('Returns INVALID_CREDENTIALS error code', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('INVALID_CREDENTIALS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{validUsername}}\",\n  \"password\": \"WrongPassword@999\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Locked User (423)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 423', function () {",
+              "  pm.response.to.have.status(423);",
+              "});",
+              "",
+              "pm.test('Returns ACCOUNT_LOCKED error code', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('ACCOUNT_LOCKED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{lockedUsername}}\",\n  \"password\": \"{{validPassword}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List Accounts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Contains VPBank Main, VIB Max, and Techcombank Reserve with numeric balances', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.accounts).to.be.an('array');",
+              "  const names = json.accounts.map(a => a.name);",
+              "  ['VPBank Main', 'VIB Max', 'Techcombank Reserve'].forEach(expected => {",
+              "    pm.expect(names).to.include(expected);",
+              "    const acc = json.accounts.find(a => a.name === expected);",
+              "    pm.expect(acc.available_balance).to.be.a('number');",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{authToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/accounts",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "accounts"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Transfer - Valid 2-Leg (201)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const key = 'postman-idem-' + Date.now() + '-' + Math.floor(Math.random() * 100000);",
+              "pm.collectionVariables.set('idempotencyKey', key);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 201', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "",
+              "pm.test('Returns transfer UUID and updated 2-leg balances', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.id).to.be.a('string').and.not.be.empty;",
+              "  pm.expect(json.transfer.status).to.eql('posted');",
+              "  pm.expect(json.transfer.amount).to.eql(100000);",
+              "  pm.expect(json.updated_accounts.from.available_balance).to.be.a('number');",
+              "  pm.expect(json.updated_accounts.to.available_balance).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{authToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"from_account_id\": \"acc-vpbank-main\",\n  \"to_account_id\": \"acc-tcb-reserve\",\n  \"amount\": 100000,\n  \"note\": \"Postman valid 2-leg transfer\",\n  \"idempotency_key\": \"{{idempotencyKey}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/transfers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "transfers"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Transfer - Same Account Invalid (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 400', function () {",
+              "  pm.response.to.have.status(400);",
+              "});",
+              "",
+              "pm.test('Returns SAME_ACCOUNT error code', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('SAME_ACCOUNT');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"from_account_id\": \"acc-vpbank-main\",\n  \"to_account_id\": \"acc-vpbank-main\",\n  \"amount\": 50000,\n  \"note\": \"Same account validation\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/transfers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "transfers"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Transfer - Insufficient Balance (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 422', function () {",
+              "  pm.response.to.have.status(422);",
+              "});",
+              "",
+              "pm.test('Returns INSUFFICIENT_BALANCE error code', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('INSUFFICIENT_BALANCE');",
+              "  pm.expect(json.available_balance).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"from_account_id\": \"acc-vpbank-main\",\n  \"to_account_id\": \"acc-tcb-reserve\",\n  \"amount\": 9999999999,\n  \"note\": \"Insufficient balance validation\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/transfers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "transfers"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Transfer - Duplicate Idempotency Key (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 409 Conflict', function () {",
+              "  pm.response.to.have.status(409);",
+              "});",
+              "",
+              "pm.test('Double-spend prevented with DUPLICATE_IDEMPOTENCY_KEY', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('DUPLICATE_IDEMPOTENCY_KEY');",
+              "  pm.expect(json.idempotency_key).to.eql(pm.collectionVariables.get('idempotencyKey'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"from_account_id\": \"acc-vpbank-main\",\n  \"to_account_id\": \"acc-tcb-reserve\",\n  \"amount\": 100000,\n  \"note\": \"Duplicate idempotency replay\",\n  \"idempotency_key\": \"{{idempotencyKey}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/transfers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "transfers"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Transfer - Fault Injection (503)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 503 Service Unavailable', function () {",
+              "  pm.response.to.have.status(503);",
+              "});",
+              "",
+              "pm.test('Returns INJECTED_FAULT payload', function () {",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('INJECTED_FAULT');",
+              "  pm.expect(json.injected).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"from_account_id\": \"acc-vpbank-main\",\n  \"to_account_id\": \"acc-tcb-reserve\",\n  \"amount\": 50000,\n  \"note\": \"Fault injection 503 test\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/transfers?fail=503",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "transfers"
+          ],
+          "query": [
+            {
+              "key": "fail",
+              "value": "503"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Prometheus Metrics",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Response is Prometheus text with FinLedger counters', function () {",
+              "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
+              "  const body = pm.response.text();",
+              "  pm.expect(body).to.include('finledger_http_requests_total');",
+              "  pm.expect(body).to.include('finledger_transfers_total');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/metrics",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "metrics"
+          ]
+        }
+      },
+      "response": []
+    }
+  ]
+}
