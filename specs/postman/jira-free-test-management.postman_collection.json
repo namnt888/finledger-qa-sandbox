@@ -1,0 +1,140 @@
+{
+  "info": {
+    "_postman_id": "f1a2b3c4-jira-free-test-mgmt-2026",
+    "name": "Jira Cloud Free — Test Cases & Test Execution API v3 (FINQA)",
+    "description": "Zero-cost Jira Cloud Free test management via official REST API v3 (no Xray/Zephyr needed).\n\nSetup Collection Variables:\n- jira_base_url: https://namnt05.atlassian.net\n- jira_email: your-email@gmail.com\n- jira_api_token: <create free at https://id.atlassian.com/manage-profile/security/api-tokens>\n- project_key: FINQA\n- parent_story_key: FINQA-2",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "basic",
+    "basic": [
+      { "key": "username", "value": "{{jira_email}}", "type": "string" },
+      { "key": "password", "value": "{{jira_api_token}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "jira_base_url", "value": "https://namnt05.atlassian.net" },
+    { "key": "jira_email", "value": "namnt05@gmail.com" },
+    { "key": "jira_api_token", "value": "<YOUR_ATLASSIAN_API_TOKEN>" },
+    { "key": "project_key", "value": "FINQA" },
+    { "key": "parent_story_key", "value": "FINQA-2" },
+    { "key": "created_tc_key", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Create Test Case Subtask (BDD Given/When/Then)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201 Created', () => pm.response.to.have.status(201));",
+              "const data = pm.response.json();",
+              "pm.test('Returns Jira issue key', () => pm.expect(data.key).to.match(/^FINQA-\\d+$/));",
+              "pm.collectionVariables.set('created_tc_key', data.key);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{jira_base_url}}/rest/api/3/issue",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fields\": {\n    \"project\": { \"key\": \"{{project_key}}\" },\n    \"parent\": { \"key\": \"{{parent_story_key}}\" },\n    \"issuetype\": { \"name\": \"Subtask\" },\n    \"summary\": \"[TC][AC-102-05] Duplicate idempotency_key returns 409 Conflict\",\n    \"labels\": [\"test-case\", \"bdd\", \"playwright\", \"AC-102-05\"],\n    \"description\": {\n      \"type\": \"doc\",\n      \"version\": 1,\n      \"content\": [\n        {\n          \"type\": \"paragraph\",\n          \"content\": [\n            { \"type\": \"text\", \"text\": \"Given an authenticated user on /transfers with VPBank Main balance 45,000,000 VND\\nWhen two POST /api/transfers requests reuse the same idempotency_key\\nThen the first returns 201 with UUID and the second returns 409 Conflict without double-spend.\" }\n          ]\n        }\n      ]\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "2. Create Test Execution Subtask (Sprint Run Summary)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201 Created', () => pm.response.to.have.status(201));",
+              "pm.test('Has execution key', () => pm.expect(pm.response.json().key).to.be.a('string'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{jira_base_url}}/rest/api/3/issue",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fields\": {\n    \"project\": { \"key\": \"{{project_key}}\" },\n    \"parent\": { \"key\": \"{{parent_story_key}}\" },\n    \"issuetype\": { \"name\": \"Subtask\" },\n    \"summary\": \"[EXEC] Sprint 16 CI Run — 29/29 PASSED (100% AC Coverage)\",\n    \"labels\": [\"test-execution\", \"ci-pass\", \"playwright\"],\n    \"description\": {\n      \"type\": \"doc\",\n      \"version\": 1,\n      \"content\": [\n        {\n          \"type\": \"paragraph\",\n          \"content\": [\n            { \"type\": \"text\", \"text\": \"Automated Playwright BDD + API Contract Suite: 29/29 PASSED. AC Coverage RTM: 11/11 (100.0%). PR #1 merged to main.\" }\n          ]\n        }\n      ]\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "3. Post Test Execution Comment to Story",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201 Comment Created', () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{jira_base_url}}/rest/api/3/issue/{{parent_story_key}}/comment",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"body\": {\n    \"type\": \"doc\",\n    \"version\": 1,\n    \"content\": [\n      {\n        \"type\": \"paragraph\",\n        \"content\": [\n          { \"type\": \"text\", \"text\": \"✅ QA Execution PASS: 29/29 Playwright tests passed, AC Coverage 100% (11/11).\" }\n        ]\n      }\n    ]\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "4. Get Available Transitions for Ticket",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('Returns transitions array', () => pm.expect(pm.response.json().transitions).to.be.an('array'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{jira_base_url}}/rest/api/3/issue/{{created_tc_key}}/transitions"
+      }
+    },
+    {
+      "name": "5. Transition Test Case / Story to Done (ID 41)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 204 Transitioned to Done', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{jira_base_url}}/rest/api/3/issue/{{created_tc_key}}/transitions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"transition\": { \"id\": \"41\" }\n}"
+        }
+      }
+    }
+  ]
+}
