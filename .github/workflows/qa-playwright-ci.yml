@@ -1,0 +1,140 @@
+name: QA Playwright BDD CI & Discord Report
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "e2e/**"
+      - ".github/workflows/qa-playwright-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "e2e/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright-e2e:
+    name: Build Web & Run Playwright BDD (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install & Build apps/web
+        working-directory: apps/web
+        run: |
+          npm ci || npm install --no-audit --no-fund
+          npm run build
+
+      - name: Install Playwright & Chromium
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright BDD Suite (JSON + HTML Report)
+        id: pw
+        working-directory: e2e
+        continue-on-error: true
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_NAME=results.json npx playwright test --reporter=list,html,json
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Parse Test Summary & Jira Ticket Key
+        id: summary
+        if: always()
+        shell: python3 {0}
+        env:
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          PR_TITLE: ${{ github.event.pull_request.title || github.event.head_commit.message }}
+        run: |
+          import json, os, re
+          from pathlib import Path
+
+          passed = failed = skipped = 0
+          res_file = Path("e2e/results.json")
+          if res_file.exists():
+              data = json.loads(res_file.read_text(encoding="utf-8"))
+              stats = data.get("stats", {})
+              passed = int(stats.get("expected", 0))
+              failed = int(stats.get("unexpected", 0)) + int(stats.get("flaky", 0))
+              skipped = int(stats.get("skipped", 0))
+
+          text_src = f"{os.environ.get('HEAD_REF', '')} {os.environ.get('PR_TITLE', '')}"
+          m = re.search(r"\b([A-Z]{2,10}-\d+)\b", text_src)
+          jira_key = m.group(1) if m else "N/A"
+          status = "PASS" if (failed == 0 and passed > 0) else "FAIL"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"passed={passed}\n")
+              f.write(f"failed={failed}\n")
+              f.write(f"skipped={skipped}\n")
+              f.write(f"jira_key={jira_key}\n")
+              f.write(f"status={status}\n")
+
+      - name: Upload Playwright HTML Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.run_number }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 14
+
+      - name: Send QA Result to Discord Webhook (if configured)
+        if: always() && env.DISCORD_QA_WEBHOOK_URL != ''
+        env:
+          DISCORD_QA_WEBHOOK_URL: ${{ secrets.DISCORD_QA_WEBHOOK_URL }}
+          STATUS: ${{ steps.summary.outputs.status }}
+          PASSED: ${{ steps.summary.outputs.passed }}
+          FAILED: ${{ steps.summary.outputs.failed }}
+          SKIPPED: ${{ steps.summary.outputs.skipped }}
+          JIRA_KEY: ${{ steps.summary.outputs.jira_key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_URL: ${{ github.event.pull_request.html_url || format('{0}/{1}/commit/{2}', github.server_url, github.repository, github.sha) }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          status = os.environ["STATUS"]
+          color = 3066993 if status == "PASS" else 15158332
+          emoji = "✅" if status == "PASS" else "❌"
+          payload = {
+              "username": "FinLedger QA Bot",
+              "embeds": [{
+                  "title": f"{emoji} Playwright BDD CI — {status}",
+                  "color": color,
+                  "fields": [
+                      {"name": "Results", "value": f"Passed: **{os.environ['PASSED']}** | Failed: **{os.environ['FAILED']}** | Skipped: **{os.environ['SKIPPED']}**", "inline": False},
+                      {"name": "Branch", "value": f"`{os.environ['BRANCH']}`", "inline": True},
+                      {"name": "Jira Ticket", "value": f"`{os.environ['JIRA_KEY']}`", "inline": True},
+                      {"name": "Links", "value": f"[PR / Commit]({os.environ['PR_URL']}) · [CI Run & HTML Report]({os.environ['RUN_URL']})", "inline": False},
+                  ],
+              }],
+          }
+          req = urllib.request.Request(
+              os.environ["DISCORD_QA_WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json", "User-Agent": "finledger-qa-ci/1.0"},
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print("Discord notification status:", resp.status)
+          PY
+
+      - name: Enforce Test Result
+        if: steps.pw.outcome == 'failure' || steps.summary.outputs.status != 'PASS'
+        run: exit 1

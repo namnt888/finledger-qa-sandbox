@@ -1,0 +1,26 @@
+# Agent context hygiene — ignore heavy/noisy paths for AI indexing & search
+# Managed by Sprint 13 Track B (Repo Hygiene & Agent Context Cleanup)
+
+# Archived historical sprint plans
+plans/_archive/
+
+# Large generated dashboard snapshots & local DB notes
+dashboards/_data/
+
+# Dependencies & build caches
+node_modules/
+
+# Bank statements, reconcile dumps & backups
+reconcile/
+
+# Generated batch Excel exports
+batches/exports/
+
+# Local runtime logs
+logs/
+
+# Local database binaries & compressed archives
+*.sqlite
+*.sqlite3
+*.db
+*.gz
